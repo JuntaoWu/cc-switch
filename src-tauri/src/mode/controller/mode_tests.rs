@@ -3836,7 +3836,7 @@ async fn aggregation_role_override_survives_reentry_and_default_switch() {
     assert_eq!(settings()["env"]["ANTHROPIC_DEFAULT_HAIKU_MODEL"], binding);
     assert_eq!(
         settings()["env"]["ANTHROPIC_DEFAULT_OPUS_MODEL"],
-        "ccs-claude-zhipu--glm-5.2[1M]",
+        "ccs-claude-zhipu--glm-5.2[1m]",
     );
 
     // Removing just the bound model must fail closed while its provider remains.
@@ -3897,7 +3897,7 @@ async fn aggregation_role_override_survives_reentry_and_default_switch() {
         .is_none());
     assert_eq!(
         settings()["env"]["ANTHROPIC_DEFAULT_HAIKU_MODEL"],
-        "ccs-claude-zhipu--glm-5.2[1M]",
+        "ccs-claude-zhipu--glm-5.2[1m]",
     );
 }
 
