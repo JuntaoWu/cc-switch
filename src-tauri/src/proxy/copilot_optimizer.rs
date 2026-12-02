@@ -754,7 +754,10 @@ mod tests {
             });
             assert!(classify_request(&body, true, true, false).is_warmup);
             body[key] = json!(["\n"]);
-            assert!(!classify_request(&body, true, true, false).is_warmup, "{key}");
+            assert!(
+                !classify_request(&body, true, true, false).is_warmup,
+                "{key}"
+            );
         }
     }
 

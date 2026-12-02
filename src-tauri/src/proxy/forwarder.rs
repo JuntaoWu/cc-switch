@@ -2711,7 +2711,7 @@ impl RequestForwarder {
             {
                 let adapter_name = adapter.name();
                 let diagnostic = format_upstream_error_diagnostic(
-                    body.get("model").and_then(Value::as_str),
+                    original_model.as_ref().and_then(Value::as_str),
                     adapter_name,
                     outbound_model.as_deref(),
                     &effective_endpoint,

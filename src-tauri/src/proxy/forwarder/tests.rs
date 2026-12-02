@@ -5785,6 +5785,7 @@ fn warmup_downgrade_requires_exact_model_in_active_copilot_catalog() {
         supports_parallel_tool_calls: None,
         supports_vision: None,
         reasoning_effort: None,
+        billing: None,
     };
 
     let catalog = [

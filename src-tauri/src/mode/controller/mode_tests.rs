@@ -3892,7 +3892,9 @@ async fn aggregation_role_override_survives_reentry_and_default_switch() {
         .await
         .expect("clear subagent");
     assert!(stack_state().role_overrides.is_empty());
-    assert!(settings()["env"].get("CLAUDE_CODE_SUBAGENT_MODEL").is_none());
+    assert!(settings()["env"]
+        .get("CLAUDE_CODE_SUBAGENT_MODEL")
+        .is_none());
     assert_eq!(
         settings()["env"]["ANTHROPIC_DEFAULT_HAIKU_MODEL"],
         "ccs-claude-zhipu--glm-5.2[1M]",
