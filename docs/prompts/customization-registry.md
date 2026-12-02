@@ -15,6 +15,12 @@ This registry tracks the fork-owned customizations that must be preserved during
 ## Protected paths for upstream sync review
 - src-tauri/src/proxy/copilot_optimizer.rs
 - src-tauri/src/proxy/forwarder.rs
+- src-tauri/src/proxy/forwarder/copilot.rs
+- src-tauri/src/mode/controller.rs
+- src-tauri/src/mode/controller/
+- src-tauri/src/mode/stack.rs
+- src-tauri/src/mode/state.rs
+- src/components/providers/mode/RoleOverridesSheet.tsx
 - src-tauri/tauri.conf.json
 - src-tauri/src/commands/misc.rs
 - .github/workflows/release.yml
@@ -50,3 +56,12 @@ This registry tracks the fork-owned customizations that must be preserved during
   - .github/CODEOWNERS
 - Reason: upstream syncs should remain reviewable and should not bypass the fork's owned release channel protections.
 - Status: protected fork maintenance workflow
+
+## 4. Claude Code Aggregation role overrides
+- Scope: Independent Haiku, Sonnet, Opus, Fable and default subagent model bindings.
+- Store sparse provider-qualified published model IDs in device-local Stack state, and publish through the serialized Claude contract; do not add a request classifier or a separate model router.
+- An unset subagent binding leaves native Claude Code model selection intact. Explicit per-agent models retain their native precedence (unless separately forced by Claude Code configuration).
+- Preserve bindings across provider changes, mode exit/reentry and restart; clear only the selected binding; reject removed bound models instead of substituting another model.
+- Preserve 1M markers and upstream's live-setting tombstone cleanup for `CLAUDE_CODE_SUBAGENT_MODEL`.
+- Regression coverage: controller projection and lifecycle tests, Stack resolver, UI role editor, and release-channel guard.
+- Status: protected fork customization

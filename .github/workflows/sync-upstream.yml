@@ -57,7 +57,7 @@ jobs:
         id: protected
         run: |
           git diff --name-only origin/$SYNC_TARGET_BRANCH...HEAD | tee /tmp/protected-paths.txt
-          if grep -E '^(src-tauri/src/proxy/|src-tauri/tauri.conf.json|src-tauri/src/commands/misc.rs|\.github/|scripts/)' /tmp/protected-paths.txt; then
+          if grep -E '^(src-tauri/src/proxy/|src-tauri/src/mode/|src/components/providers/mode/|src-tauri/tauri.conf.json|src-tauri/src/commands/misc.rs|\.github/|scripts/)' /tmp/protected-paths.txt; then
             echo "touched=true" >> "$GITHUB_OUTPUT"
           else
             echo "touched=false" >> "$GITHUB_OUTPUT"
