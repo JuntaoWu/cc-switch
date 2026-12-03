@@ -22,7 +22,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
-const ROLES = ["haiku", "sonnet", "opus", "fable"] as const;
+const ROLES = ["haiku", "sonnet", "opus", "fable", "subagent"] as const;
 const FOLLOW_DEFAULT = "__follow_default__";
 
 interface RoleOverridesSheetProps {
@@ -30,7 +30,7 @@ interface RoleOverridesSheetProps {
   onOpenChange: (open: boolean) => void;
 }
 
-/** Each role is saved separately; no four-role draft or full-map replacement. */
+/** Each role is saved separately; no full draft or full-map replacement. */
 export function RoleOverridesSheet({
   open,
   onOpenChange,
@@ -90,7 +90,10 @@ export function RoleOverridesSheet({
               (choice) => choice.id === selected,
             );
             const unavailable = selected !== FOLLOW_DEFAULT && !published;
-            const label = role.charAt(0).toUpperCase() + role.slice(1);
+            const label =
+              role === "subagent"
+                ? t("mode.roleOverrides.subagent")
+                : role.charAt(0).toUpperCase() + role.slice(1);
             return (
               <div key={role} className="space-y-1.5">
                 <label className="text-caption font-semibold text-fg-2">
@@ -106,7 +109,11 @@ export function RoleOverridesSheet({
                   </SelectTrigger>
                   <SelectContent className="z-[70]">
                     <SelectItem value={FOLLOW_DEFAULT}>
-                      {t("mode.roleOverrides.followDefault")}
+                      {t(
+                        role === "subagent"
+                          ? "mode.roleOverrides.subagentInherit"
+                          : "mode.roleOverrides.followDefault",
+                      )}
                     </SelectItem>
                     {(stack?.roleChoices ?? []).map((choice) => (
                       <SelectItem key={choice.id} value={choice.id}>
@@ -120,6 +127,11 @@ export function RoleOverridesSheet({
                     )}
                   </SelectContent>
                 </Select>
+                {role === "subagent" && (
+                  <p className="text-caption text-fg-2">
+                    {t("mode.roleOverrides.subagentHint")}
+                  </p>
+                )}
                 {unavailable && (
                   <p className="text-caption text-warning-text">
                     {t("mode.roleOverrides.unavailableHint")}

@@ -131,7 +131,8 @@ pub struct StackState {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub keys: BTreeMap<String, String>,
     /// Claude Code Aggregation: role -> published Stack model ID.
-    /// Absent roles follow the default provider; bound but removed models remain pinned.
+    /// Absent family roles follow the default provider; absent subagent uses Claude Code defaults.
+    /// Bound but removed models remain pinned.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub role_overrides: BTreeMap<String, String>,
     #[serde(flatten)]
