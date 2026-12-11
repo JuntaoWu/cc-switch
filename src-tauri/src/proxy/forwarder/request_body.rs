@@ -269,3 +269,32 @@ pub(super) fn merge_json_override_inner(
 pub(super) fn prepare_upstream_request_body(request_body: Value) -> Value {
     canonicalize_value(filter_private_params_with_whitelist(request_body, &[]))
 }
+
+/// The paired client-supplied review field is protocol data, not a namespace
+/// of gateway-private parameters. Keep filtering every other part of the body.
+pub(super) fn restore_review_safeguards(body: &mut Value, safeguards: Option<Value>) {
+    if let (Some(object), Some(safeguards)) = (body.as_object_mut(), safeguards) {
+        object.insert("safeguards".to_string(), safeguards);
+    }
+}
+
+#[cfg(test)]
+mod auto_mode_review_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn review_safeguards_remain_opaque_without_relaxing_other_filters() {
+        let safeguards = json!({"opaque": [{"_synthetic": "value"}]});
+        let input = json!({
+            "safeguards": safeguards.clone(),
+            "_internal": "not forwarded",
+            "metadata": {"_private": "not forwarded"}
+        });
+        let mut output = prepare_upstream_request_body(input);
+        restore_review_safeguards(&mut output, Some(safeguards.clone()));
+        assert_eq!(output["safeguards"], safeguards);
+        assert!(output.get("_internal").is_none());
+        assert!(output["metadata"].get("_private").is_none());
+    }
+}

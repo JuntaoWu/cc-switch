@@ -81,6 +81,7 @@ pub struct RequestContext {
     /// 用量记录用这个 ID，不按响应现算。Antigravity 的 genai 请求由 `labels` 拼出
     /// `agy:<会话>:<步骤>`，和会话日志导入的 ID 一样，两边才不会各记一份。
     pub usage_request_id: Option<String>,
+    pub(crate) auto_mode_review_trace: Option<super::forwarder::AutoModeReviewTrace>,
 }
 
 impl RequestContext {
@@ -260,6 +261,7 @@ impl RequestContext {
             privacy_filter_config,
             is_stack,
             usage_request_id: None,
+            auto_mode_review_trace: None,
         })
     }
 

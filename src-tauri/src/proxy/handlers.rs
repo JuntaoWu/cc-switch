@@ -366,7 +366,7 @@ async fn handle_messages_for_app(
     let method = parts.method.clone();
     let uri = parts.uri;
     let headers = parts.headers;
-    let extensions = parts.extensions;
+    let mut extensions = parts.extensions;
     let body_bytes = read_request_body_limited(body, MAX_REQUEST_BODY_BYTES).await?;
     let mut body: Value = serde_json::from_slice(&body_bytes)
         .map_err(|e| ProxyError::Internal(format!("Failed to parse request body: {e}")))?;
@@ -398,6 +398,15 @@ async fn handle_messages_for_app(
         .get("stream")
         .and_then(|s| s.as_bool())
         .unwrap_or(false);
+
+    if log::log_enabled!(log::Level::Debug)
+        && super::forwarder::auto_mode_review_requested(&headers, &body)
+    {
+        let trace = super::forwarder::AutoModeReviewTrace::new();
+        log::debug!("[AutoModeReview] id={} inbound beta=true safeguards=true", trace.0);
+        extensions.insert(trace);
+        ctx.auto_mode_review_trace = Some(trace);
+    }
 
     let response_context = ClaudeResponseContext::from_request(&body);
 
@@ -451,6 +460,12 @@ async fn handle_messages_for_app(
 
     // Claude 特有：格式转换处理
     if needs_transform {
+        if let Some(trace) = ctx.auto_mode_review_trace {
+            log::debug!(
+                "[AutoModeReview] id={} converted format={} server-review transport unsupported",
+                trace.0, api_format
+            );
+        }
         return handle_claude_transform(
             response,
             &ctx,

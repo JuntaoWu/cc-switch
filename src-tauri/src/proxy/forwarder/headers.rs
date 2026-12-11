@@ -332,6 +332,28 @@ pub(super) fn is_protected_local_proxy_override_header(name: &http::HeaderName) 
     )
 }
 
+pub(crate) const AUTO_MODE_REVIEW_BETA: &str = "dangerous-tool-use-2026-09-03";
+
+pub(crate) fn has_auto_mode_review_beta(headers: &http::HeaderMap) -> bool {
+    headers.get_all("anthropic-beta").iter().any(|value| {
+        value.to_str().is_ok_and(|value| {
+            value.split(',').any(|beta| beta.trim() == AUTO_MODE_REVIEW_BETA)
+        })
+    })
+}
+
+/// Review requests must retain every original beta header, including repeated
+/// header lines. Do this after local overrides; ordinary requests are unchanged.
+pub(super) fn restore_review_beta_headers(
+    outbound: &mut http::HeaderMap,
+    incoming: &http::HeaderMap,
+) {
+    outbound.remove("anthropic-beta");
+    for value in incoming.get_all("anthropic-beta").iter() {
+        outbound.append("anthropic-beta", value.clone());
+    }
+}
+
 /// The `anthropic-beta` value to send. A native Anthropic route always
 /// carries the `claude-code` marker (prepended to the client's value when it is
 /// missing); Codex→Anthropic gets the emulation and `[1m]` markers it needs.
@@ -669,5 +691,30 @@ impl OutboundHeaderPlan<'_> {
         }
 
         ordered_headers
+    }
+}
+
+#[cfg(test)]
+mod auto_mode_review_tests {
+    use super::*;
+
+    #[test]
+    fn review_beta_is_an_exact_token_across_all_header_lines() {
+        let mut incoming = http::HeaderMap::new();
+        incoming.append("anthropic-beta", http::HeaderValue::from_static("other-beta"));
+        incoming.append(
+            "anthropic-beta",
+            http::HeaderValue::from_static("another-beta, dangerous-tool-use-2026-09-03"),
+        );
+        assert!(has_auto_mode_review_beta(&incoming));
+        let mut outbound = http::HeaderMap::new();
+        outbound.insert("anthropic-beta", http::HeaderValue::from_static("override"));
+        restore_review_beta_headers(&mut outbound, &incoming);
+        assert_eq!(
+            outbound.get_all("anthropic-beta").iter().collect::<Vec<_>>(),
+            incoming.get_all("anthropic-beta").iter().collect::<Vec<_>>(),
+        );
+        incoming.insert("anthropic-beta", http::HeaderValue::from_static("dangerous-tool-use-2026-09-03-extra"));
+        assert!(!has_auto_mode_review_beta(&incoming));
     }
 }
