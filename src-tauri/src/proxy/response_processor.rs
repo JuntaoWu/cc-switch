@@ -1343,18 +1343,28 @@ struct ReviewStreamObservation {
 impl ReviewStreamObservation {
     fn observe(&mut self, event: &str) {
         let lines = super::sse::split_sse_lines(event);
-        let data = lines.iter().filter_map(|line| strip_sse_field(line, "data"))
-            .collect::<Vec<_>>().join("\n");
+        let data = lines
+            .iter()
+            .filter_map(|line| strip_sse_field(line, "data"))
+            .collect::<Vec<_>>()
+            .join("\n");
         if data.trim().is_empty() || data.trim() == "[DONE]" {
             return;
         }
         match serde_json::from_str::<Value>(&data) {
             Ok(value) => {
                 self.results |= value.get("safeguard_results").is_some()
-                    || value.get("delta").is_some_and(|delta| delta.get("safeguard_results").is_some())
-                    || value.get("message").is_some_and(|message| message.get("safeguard_results").is_some());
-                self.message_stop |= value.get("type").and_then(Value::as_str) == Some("message_stop")
-                    || lines.iter().any(|line| strip_sse_field(line, "event") == Some("message_stop"));
+                    || value
+                        .get("delta")
+                        .is_some_and(|delta| delta.get("safeguard_results").is_some())
+                    || value
+                        .get("message")
+                        .is_some_and(|message| message.get("safeguard_results").is_some());
+                self.message_stop |= value.get("type").and_then(Value::as_str)
+                    == Some("message_stop")
+                    || lines
+                        .iter()
+                        .any(|line| strip_sse_field(line, "event") == Some("message_stop"));
                 self.invalid |= value.get("type").and_then(Value::as_str) == Some("error");
             }
             Err(_) => self.invalid = true,
@@ -1493,9 +1503,9 @@ fn create_logged_passthrough_stream_with_max_pending_bytes(
                                     }
                                     while let Some(block) = sse.next_block() {
                                         let event_text = block.to_string();
-                            if review_trace.is_some() {
-                                review_observation.observe(&event_text);
-                            }
+                                        if review_trace.is_some() {
+                                            review_observation.observe(&event_text);
+                                        }
                                         inspect_sse_event_block(
                                             tag,
                                             &event_text,
@@ -1522,9 +1532,9 @@ fn create_logged_passthrough_stream_with_max_pending_bytes(
                             // 尝试解析并记录完整的 SSE 事件
                             while let Some(block) = sse.next_block() {
                                 let event_text = block.to_string();
-                            if review_trace.is_some() {
-                                review_observation.observe(&event_text);
-                            }
+                                if review_trace.is_some() {
+                                    review_observation.observe(&event_text);
+                                }
                                 inspect_sse_event_block(
                                     tag,
                                     &event_text,
@@ -1604,8 +1614,10 @@ fn create_logged_passthrough_stream_with_max_pending_bytes(
         }
 
         if let Some(trace) = review_trace {
-            let complete = review_observation.eof && review_observation.message_stop
-                && !review_observation.invalid && !sse_overflow_warned;
+            let complete = review_observation.eof
+                && review_observation.message_stop
+                && !review_observation.invalid
+                && !sse_overflow_warned;
             let results = if review_observation.results {
                 Some(true)
             } else if complete {

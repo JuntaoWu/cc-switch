@@ -354,9 +354,10 @@ pub(super) fn restore_review_beta_headers(
     }
 }
 
-/// The `anthropic-beta` value to send. A native Anthropic route always
+/// The ordinary `anthropic-beta` value to send. A native Anthropic route
 /// carries the `claude-code` marker (prepended to the client's value when it is
 /// missing); Codex→Anthropic gets the emulation and `[1m]` markers it needs.
+/// Paired Auto mode review requests restore the original values after overrides.
 pub(super) fn anthropic_beta_value(
     headers: &http::HeaderMap,
     should_send_anthropic_headers: bool,

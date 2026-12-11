@@ -64,6 +64,10 @@ pub(crate) fn auto_mode_review_requested(headers: &http::HeaderMap, body: &Value
     has_auto_mode_review_beta(headers) && body.get("safeguards").is_some()
 }
 
+pub(crate) fn auto_mode_review_presence(headers: &http::HeaderMap, body: &Value) -> (bool, bool) {
+    (has_auto_mode_review_beta(headers), body.get("safeguards").is_some())
+}
+
 /// Local diagnostic correlation only; never forwarded as a header.
 #[derive(Clone, Copy)]
 pub(crate) struct AutoModeReviewTrace(pub(crate) u64);

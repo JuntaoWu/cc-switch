@@ -399,13 +399,17 @@ async fn handle_messages_for_app(
         .and_then(|s| s.as_bool())
         .unwrap_or(false);
 
-    if log::log_enabled!(log::Level::Debug)
-        && super::forwarder::auto_mode_review_requested(&headers, &body)
-    {
-        let trace = super::forwarder::AutoModeReviewTrace::new();
-        log::debug!("[AutoModeReview] id={} inbound beta=true safeguards=true", trace.0);
-        extensions.insert(trace);
-        ctx.auto_mode_review_trace = Some(trace);
+    if log::log_enabled!(log::Level::Debug) {
+        let (beta, safeguards) = super::forwarder::auto_mode_review_presence(&headers, &body);
+        if beta || safeguards {
+            let trace = super::forwarder::AutoModeReviewTrace::new();
+            log::debug!(
+                "[AutoModeReview] id={} inbound beta={beta} safeguards={safeguards}",
+                trace.0
+            );
+            extensions.insert(trace);
+            ctx.auto_mode_review_trace = Some(trace);
+        }
     }
 
     let response_context = ClaudeResponseContext::from_request(&body);
