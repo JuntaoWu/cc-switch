@@ -65,7 +65,10 @@ pub(crate) fn auto_mode_review_requested(headers: &http::HeaderMap, body: &Value
 }
 
 pub(crate) fn auto_mode_review_presence(headers: &http::HeaderMap, body: &Value) -> (bool, bool) {
-    (has_auto_mode_review_beta(headers), body.get("safeguards").is_some())
+    (
+        has_auto_mode_review_beta(headers),
+        body.get("safeguards").is_some(),
+    )
 }
 
 /// Local diagnostic correlation only; never forwarded as a header.
@@ -2765,7 +2768,11 @@ impl RequestForwarder {
         // 检查响应状态
         let status = response.status();
         if let Some(trace) = review_trace {
-            log::debug!("[AutoModeReview] id={} upstream status={}", trace.0, status.as_u16());
+            log::debug!(
+                "[AutoModeReview] id={} upstream status={}",
+                trace.0,
+                status.as_u16()
+            );
         }
 
         if let Some(route) = &auto_route {

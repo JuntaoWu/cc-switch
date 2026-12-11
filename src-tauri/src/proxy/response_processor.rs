@@ -227,11 +227,15 @@ pub async fn handle_streaming(
         terminal_hook,
         force_response_model,
         MAX_PENDING_SSE_BYTES,
-        ctx.auto_mode_review_trace.filter(|_| stream_content_encoding.is_none()),
+        ctx.auto_mode_review_trace
+            .filter(|_| stream_content_encoding.is_none()),
     );
     if stream_content_encoding.is_some() {
         if let Some(trace) = ctx.auto_mode_review_trace {
-            log::debug!("[AutoModeReview] id={} SSE inspection unavailable (encoded)", trace.0);
+            log::debug!(
+                "[AutoModeReview] id={} SSE inspection unavailable (encoded)",
+                trace.0
+            );
         }
     }
 
@@ -284,7 +288,8 @@ pub async fn handle_non_streaming(
         };
         log::debug!(
             "[AutoModeReview] id={} JSON status={} safeguard_results={observed:?}",
-            trace.0, status.as_u16()
+            trace.0,
+            status.as_u16()
         );
     }
 

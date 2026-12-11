@@ -467,7 +467,8 @@ async fn handle_messages_for_app(
         if let Some(trace) = ctx.auto_mode_review_trace {
             log::debug!(
                 "[AutoModeReview] id={} converted format={} server-review transport unsupported",
-                trace.0, api_format
+                trace.0,
+                api_format
             );
         }
         return handle_claude_transform(

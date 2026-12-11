@@ -559,7 +559,9 @@ mod tests {
                 }
             }),
         );
-        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
         let address = listener.local_addr().unwrap();
         let mock = tokio::spawn(async move { axum::serve(listener, mock_app).await.unwrap() });
         let db = Arc::new(Database::memory().unwrap());
@@ -573,9 +575,13 @@ mod tests {
             None,
         );
         db.save_provider(&AppType::Claude, &provider).unwrap();
-        db.set_current_provider(&AppType::Claude, &provider.id).unwrap();
+        db.set_current_provider(&AppType::Claude, &provider.id)
+            .unwrap();
         let proxy = ProxyServer::new(
-            ProxyConfig { listen_port: 0, ..ProxyConfig::default() },
+            ProxyConfig {
+                listen_port: 0,
+                ..ProxyConfig::default()
+            },
             db,
             None,
         );
@@ -606,12 +612,16 @@ mod tests {
             assert_eq!(response.status(), StatusCode::OK);
             let text = response.text().await.unwrap();
             if stream {
-                let events: Vec<Value> = text.lines()
+                let events: Vec<Value> = text
+                    .lines()
                     .filter_map(|line| line.strip_prefix("data: "))
                     .map(|data| serde_json::from_str(data).unwrap())
                     .collect();
                 assert_eq!(events[1]["content_block"]["id"], "toolu_test");
-                assert_eq!(events[3]["delta"]["safeguard_results"], json!({"opaque":"sentinel"}));
+                assert_eq!(
+                    events[3]["delta"]["safeguard_results"],
+                    json!({"opaque":"sentinel"})
+                );
                 assert_eq!(events[4]["type"], "message_stop");
             } else {
                 let value: Value = serde_json::from_str(&text).unwrap();
@@ -621,8 +631,11 @@ mod tests {
             let mut captured = captured.lock().await;
             let (headers, outbound) = captured.pop().expect("upstream request");
             assert!(outbound.get("_gateway_private").is_none());
-            let betas: Vec<&str> = headers.get_all("anthropic-beta").iter()
-                .map(|value| value.to_str().unwrap()).collect();
+            let betas: Vec<&str> = headers
+                .get_all("anthropic-beta")
+                .iter()
+                .map(|value| value.to_str().unwrap())
+                .collect();
             if review {
                 assert_eq!(outbound["safeguards"], opaque);
                 assert_eq!(betas, vec!["other-beta", "dangerous-tool-use-2026-09-03"]);
