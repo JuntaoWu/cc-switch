@@ -59,6 +59,28 @@ use diagnostics::*;
 use endpoint::*;
 use futures::StreamExt;
 use headers::*;
+
+pub(crate) fn auto_mode_review_requested(headers: &http::HeaderMap, body: &Value) -> bool {
+    has_auto_mode_review_beta(headers) && body.get("safeguards").is_some()
+}
+
+pub(crate) fn auto_mode_review_presence(headers: &http::HeaderMap, body: &Value) -> (bool, bool) {
+    (
+        has_auto_mode_review_beta(headers),
+        body.get("safeguards").is_some(),
+    )
+}
+
+/// Local diagnostic correlation only; never forwarded as a header.
+#[derive(Clone, Copy)]
+pub(crate) struct AutoModeReviewTrace(pub(crate) u64);
+
+impl AutoModeReviewTrace {
+    pub(crate) fn new() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+}
 use http::Extensions;
 use opencode::*;
 pub use request_body::ForwardBody;
@@ -1516,6 +1538,12 @@ impl RequestForwarder {
             extensions,
             adapter,
         } = *attempt;
+        let review_requested = matches!(app_type, AppType::Claude | AppType::ClaudeDesktop)
+            && auto_mode_review_requested(headers, &body);
+        let review_safeguards = review_requested
+            .then(|| body.get("safeguards").cloned())
+            .flatten();
+        let review_trace = extensions.get::<AutoModeReviewTrace>().copied();
         *codex_upstream_format_out = None;
         self.set_last_outbound_model(None);
         // 使用适配器提取 base_url
@@ -2371,6 +2399,12 @@ impl RequestForwarder {
         if privacy_dirty {
             self.apply_privacy_filter(app_type, &mut filtered_body, "upstream");
         }
+        let native_review = review_requested
+            && resolved_claude_api_format.as_deref() == Some("anthropic")
+            && !needs_transform;
+        if native_review {
+            restore_review_safeguards(&mut filtered_body, review_safeguards);
+        }
         // 出站 body 定稿后刷新真值（覆盖 Codex chat 上游模型覆写、转换层模型改写）
         if let Some(m) = filtered_body
             .get("model")
@@ -2582,6 +2616,20 @@ impl RequestForwarder {
             is_copilot,
         );
 
+        if native_review {
+            restore_review_beta_headers(&mut ordered_headers, headers);
+        }
+        if let Some(trace) = review_trace {
+            log::debug!(
+                "[AutoModeReview] id={} upstream format={:?} native={} beta={} safeguards={}",
+                trace.0,
+                resolved_claude_api_format,
+                native_review,
+                has_auto_mode_review_beta(&ordered_headers),
+                filtered_body.get("safeguards").is_some()
+            );
+        }
+
         if matches!(app_type, AppType::Agy) {
             apply_agy_row_headers(
                 &mut ordered_headers,
@@ -2719,6 +2767,13 @@ impl RequestForwarder {
 
         // 检查响应状态
         let status = response.status();
+        if let Some(trace) = review_trace {
+            log::debug!(
+                "[AutoModeReview] id={} upstream status={}",
+                trace.0,
+                status.as_u16()
+            );
+        }
 
         if let Some(route) = &auto_route {
             if status == http::StatusCode::UNAUTHORIZED {

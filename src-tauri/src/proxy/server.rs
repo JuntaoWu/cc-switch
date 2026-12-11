@@ -525,6 +525,129 @@ mod tests {
         body: Value,
     }
 
+    // Synthetic protocol sentinels only: this test proves transport, not a real
+    // classifier verdict or upstream account eligibility.
+    #[tokio::test]
+    async fn claude_auto_mode_review_native_json_and_sse_passthrough() {
+        const JSON_BODY: &str = r#"{"id":"msg_test","type":"message","role":"assistant","model":"upstream-model","content":[{"type":"tool_use","id":"toolu_test","name":"test_tool","input":{}}],"stop_reason":"tool_use","stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":1},"safeguard_results":{"opaque":"sentinel"}}"#;
+        const SSE_BODY: &str = concat!(
+            "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_test\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"upstream-model\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":1,\"output_tokens\":0}}}\n\n",
+            "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_test\",\"name\":\"test_tool\",\"input\":{}}}\n\n",
+            "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+            "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"safeguard_results\":{\"opaque\":\"sentinel\"}},\"usage\":{\"output_tokens\":1}}\n\n",
+            "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+        );
+        let captured = Arc::new(Mutex::new(Vec::<(HeaderMap, Value)>::new()));
+        let mock_app = Router::new().route(
+            "/v1/messages",
+            post({
+                let captured = captured.clone();
+                move |request: axum::extract::Request| {
+                    let captured = captured.clone();
+                    async move {
+                        let (parts, body) = request.into_parts();
+                        let bytes = axum::body::to_bytes(body, 1024 * 1024).await.unwrap();
+                        let body: Value = serde_json::from_slice(&bytes).unwrap();
+                        let stream = body["stream"].as_bool().unwrap_or(false);
+                        captured.lock().await.push((parts.headers, body));
+                        if stream {
+                            ([(header::CONTENT_TYPE, "text/event-stream")], SSE_BODY)
+                        } else {
+                            ([(header::CONTENT_TYPE, "application/json")], JSON_BODY)
+                        }
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let address = listener.local_addr().unwrap();
+        let mock = tokio::spawn(async move { axum::serve(listener, mock_app).await.unwrap() });
+        let db = Arc::new(Database::memory().unwrap());
+        let provider = Provider::with_id(
+            "review-test".to_string(),
+            "Review test".to_string(),
+            json!({"env": {
+                "ANTHROPIC_BASE_URL": format!("http://{address}"),
+                "ANTHROPIC_API_KEY": "test-only"
+            }}),
+            None,
+        );
+        db.save_provider(&AppType::Claude, &provider).unwrap();
+        db.set_current_provider(&AppType::Claude, &provider.id)
+            .unwrap();
+        let proxy = ProxyServer::new(
+            ProxyConfig {
+                listen_port: 0,
+                ..ProxyConfig::default()
+            },
+            db,
+            None,
+        );
+        let info = proxy.start().await.unwrap();
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(std::time::Duration::from_secs(10))
+            .build()
+            .unwrap();
+        let opaque = json!({"synthetic": {"_opaque": ["sentinel", 42]}});
+        for (stream, review) in [(false, true), (true, true), (false, false)] {
+            let mut body = json!({
+                "model": "claude-test",
+                "max_tokens": 64,
+                "messages": [{"role": "user", "content": "test"}],
+                "stream": stream,
+                "_gateway_private": "strip"
+            });
+            let mut request = client
+                .post(format!("http://127.0.0.1:{}/v1/messages", info.port))
+                .header("anthropic-version", "2023-06-01")
+                .header("anthropic-beta", "other-beta");
+            if review {
+                body["safeguards"] = opaque.clone();
+                request = request.header("anthropic-beta", "dangerous-tool-use-2026-09-03");
+            }
+            let response = request.json(&body).send().await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let text = response.text().await.unwrap();
+            if stream {
+                let events: Vec<Value> = text
+                    .lines()
+                    .filter_map(|line| line.strip_prefix("data: "))
+                    .map(|data| serde_json::from_str(data).unwrap())
+                    .collect();
+                assert_eq!(events[1]["content_block"]["id"], "toolu_test");
+                assert_eq!(
+                    events[3]["delta"]["safeguard_results"],
+                    json!({"opaque":"sentinel"})
+                );
+                assert_eq!(events[4]["type"], "message_stop");
+            } else {
+                let value: Value = serde_json::from_str(&text).unwrap();
+                assert_eq!(value["content"][0]["id"], "toolu_test");
+                assert_eq!(value["safeguard_results"], json!({"opaque":"sentinel"}));
+            }
+            let mut captured = captured.lock().await;
+            let (headers, outbound) = captured.pop().expect("upstream request");
+            assert!(outbound.get("_gateway_private").is_none());
+            let betas: Vec<&str> = headers
+                .get_all("anthropic-beta")
+                .iter()
+                .map(|value| value.to_str().unwrap())
+                .collect();
+            if review {
+                assert_eq!(outbound["safeguards"], opaque);
+                assert_eq!(betas, vec!["other-beta", "dangerous-tool-use-2026-09-03"]);
+            } else {
+                assert!(outbound.get("safeguards").is_none());
+                assert_eq!(betas, vec!["claude-code-20250219,other-beta"]);
+            }
+        }
+        proxy.stop().await.unwrap();
+        mock.abort();
+    }
+
     /// Windows 上监听 socket 不能被子进程继承：从 CC Switch 拉起的终端、CLI 一旦继承它，
     /// 退出后端口仍被占着，下次启动报 os error 10048（#8552）。mio 1.2.1 起才带
     /// WSA_FLAG_NO_HANDLE_INHERIT，这里防止 Cargo.lock 退回旧版本。

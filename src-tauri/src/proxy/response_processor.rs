@@ -218,7 +218,7 @@ pub async fn handle_streaming(
     let timeout_config = ctx.streaming_timeout_config();
 
     // 创建带日志、超时与可选 model 回写的透传流
-    let logged_stream = create_logged_passthrough_stream_with_model_rewrite(
+    let logged_stream = create_logged_passthrough_stream_with_max_pending_bytes(
         stream,
         ctx.tag,
         usage_collector,
@@ -226,7 +226,18 @@ pub async fn handle_streaming(
         connection_guard,
         terminal_hook,
         force_response_model,
+        MAX_PENDING_SSE_BYTES,
+        ctx.auto_mode_review_trace
+            .filter(|_| stream_content_encoding.is_none()),
     );
+    if stream_content_encoding.is_some() {
+        if let Some(trace) = ctx.auto_mode_review_trace {
+            log::debug!(
+                "[AutoModeReview] id={} SSE inspection unavailable (encoded)",
+                trace.0
+            );
+        }
+    }
 
     let body = axum::body::Body::from_stream(logged_stream);
     match builder.body(body) {
@@ -266,6 +277,21 @@ pub async fn handle_non_streaming(
         }
     }
     strip_hop_by_hop_response_headers(&mut response_headers);
+
+    if let Some(trace) = ctx.auto_mode_review_trace {
+        let observed = if get_content_encoding(&response_headers).is_none() {
+            serde_json::from_slice::<Value>(&body_bytes)
+                .ok()
+                .map(|value| value.get("safeguard_results").is_some())
+        } else {
+            None
+        };
+        log::debug!(
+            "[AutoModeReview] id={} JSON status={} safeguard_results={observed:?}",
+            trace.0,
+            status.as_u16()
+        );
+    }
 
     log::debug!(
         "[{}] 上游响应体已接收: bytes={} (content omitted)",
@@ -1306,7 +1332,49 @@ pub(crate) fn create_logged_passthrough_stream_with_model_rewrite(
         terminal_hook,
         force_response_model,
         MAX_PENDING_SSE_BYTES,
+        None,
     )
+}
+
+/// Observe only documented field presence, never verdict contents or tool IDs.
+#[derive(Default)]
+struct ReviewStreamObservation {
+    results: bool,
+    message_stop: bool,
+    invalid: bool,
+    eof: bool,
+}
+
+impl ReviewStreamObservation {
+    fn observe(&mut self, event: &str) {
+        let lines = super::sse::split_sse_lines(event);
+        let data = lines
+            .iter()
+            .filter_map(|line| strip_sse_field(line, "data"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        if data.trim().is_empty() || data.trim() == "[DONE]" {
+            return;
+        }
+        match serde_json::from_str::<Value>(&data) {
+            Ok(value) => {
+                self.results |= value.get("safeguard_results").is_some()
+                    || value
+                        .get("delta")
+                        .is_some_and(|delta| delta.get("safeguard_results").is_some())
+                    || value
+                        .get("message")
+                        .is_some_and(|message| message.get("safeguard_results").is_some());
+                self.message_stop |= value.get("type").and_then(Value::as_str)
+                    == Some("message_stop")
+                    || lines
+                        .iter()
+                        .any(|line| strip_sse_field(line, "event") == Some("message_stop"));
+                self.invalid |= value.get("type").and_then(Value::as_str) == Some("error");
+            }
+            Err(_) => self.invalid = true,
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1319,6 +1387,7 @@ fn create_logged_passthrough_stream_with_max_pending_bytes(
     terminal_hook: Option<crate::proxy::hyper_client::SuccessTerminalHook>,
     force_response_model: Option<String>,
     max_pending_sse_bytes: usize,
+    review_trace: Option<super::forwarder::AutoModeReviewTrace>,
 ) -> impl Stream<Item = Result<Bytes, std::io::Error>> + Send {
     async_stream::stream! {
         let _conn_guard = connection_guard;
@@ -1326,13 +1395,15 @@ fn create_logged_passthrough_stream_with_max_pending_bytes(
         let mut collector = usage_collector;
         let mut terminal_hook = terminal_hook;
         let mut terminal_tracker = SuccessTerminalTracker::default();
+        let mut review_observation = ReviewStreamObservation::default();
         let mut finish_guard = collector.clone().map(SseUsageFinishGuard::new);
         let force_model = force_response_model
             .map(|m| m.trim().to_string())
             .filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case("unknown"));
         let mut rewrite_active = force_model.is_some();
         let inspect_sse_events =
-            collector.is_some() || terminal_hook.is_some() || log::log_enabled!(log::Level::Debug);
+            collector.is_some() || terminal_hook.is_some() || review_trace.is_some()
+                || log::log_enabled!(log::Level::Debug);
         let mut sse_overflow_warned = false;
         let mut is_first_chunk = true;
 
@@ -1396,6 +1467,9 @@ fn create_logged_passthrough_stream_with_max_pending_bytes(
                         }
                         while let Some(block) = sse.next_block() {
                             let event_text = block.to_string();
+                            if review_trace.is_some() {
+                                review_observation.observe(&event_text);
+                            }
                             inspect_sse_event_block(
                                 tag,
                                 &event_text,
@@ -1434,6 +1508,9 @@ fn create_logged_passthrough_stream_with_max_pending_bytes(
                                     }
                                     while let Some(block) = sse.next_block() {
                                         let event_text = block.to_string();
+                                        if review_trace.is_some() {
+                                            review_observation.observe(&event_text);
+                                        }
                                         inspect_sse_event_block(
                                             tag,
                                             &event_text,
@@ -1460,6 +1537,9 @@ fn create_logged_passthrough_stream_with_max_pending_bytes(
                             // 尝试解析并记录完整的 SSE 事件
                             while let Some(block) = sse.next_block() {
                                 let event_text = block.to_string();
+                                if review_trace.is_some() {
+                                    review_observation.observe(&event_text);
+                                }
                                 inspect_sse_event_block(
                                     tag,
                                     &event_text,
@@ -1484,8 +1564,11 @@ fn create_logged_passthrough_stream_with_max_pending_bytes(
                     // trailing blank line. Inspect this tail when rewriting models or
                     // when a protocol callback is present; the ordinary passthrough
                     // path stays lazy.
-                    if rewrite_active || terminal_hook.is_some() {
+                    if rewrite_active || terminal_hook.is_some() || review_trace.is_some() {
                         let tail = sse.take_tail();
+                        if review_trace.is_some() && !tail.trim().is_empty() {
+                            review_observation.observe(&tail);
+                        }
                         if !tail.trim().is_empty() {
                             if terminal_hook.is_some() {
                                 let tail_lines = super::sse::split_sse_lines(&tail);
@@ -1528,12 +1611,30 @@ fn create_logged_passthrough_stream_with_max_pending_bytes(
                             hook().await;
                         }
                     }
+                    review_observation.eof = true;
                     // 流正常结束
                     break;
                 }
             }
         }
 
+        if let Some(trace) = review_trace {
+            let complete = review_observation.eof
+                && review_observation.message_stop
+                && !review_observation.invalid
+                && !sse_overflow_warned;
+            let results = if review_observation.results {
+                Some(true)
+            } else if complete {
+                Some(false)
+            } else {
+                None
+            };
+            log::debug!(
+                "[AutoModeReview] id={} SSE complete={} safeguard_results={results:?}",
+                trace.0, complete
+            );
+        }
         if let Some(c) = collector.take() {
             c.finish().await;
         }
@@ -2744,6 +2845,7 @@ mod tests {
             None,
             None,
             1024,
+            None,
         );
         futures::pin_mut!(passthrough);
         let mut client_bytes = 0usize;
